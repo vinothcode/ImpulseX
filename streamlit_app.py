@@ -275,7 +275,7 @@ else:
             sector_groups = index_groups[index_name]
             index_rows = [r for rows in sector_groups.values() for r in rows]
             index_symbols = sorted({r.Symbol for r in index_rows})
-            index_key = "portfolio_tree_index_" + re.sub(r"[^A-Za-z0-9]+", "_", index_name)
+            index_key = "portfolio_tree_index_" + "".join(c if c.isalnum() else "_" for c in index_name)
             with st.expander(f"📁 {index_name} ({len(index_symbols)} stocks)", expanded=bool(search_text.strip())):
                 index_all = all(sym in selected_symbols for sym in index_symbols)
                 index_checked = st.checkbox("Select all stocks in this index", value=index_all, key=index_key)
@@ -286,7 +286,7 @@ else:
                 for sector_name in sorted(sector_groups):
                     rows = sorted(sector_groups[sector_name], key=lambda r: r.Symbol)
                     sector_symbols = sorted({r.Symbol for r in rows})
-                    sector_key = index_key + "_sector_" + re.sub(r"[^A-Za-z0-9]+", "_", sector_name)
+                    sector_key = index_key + "_sector_" + "".join(c if c.isalnum() else "_" for c in sector_name)
                     with st.expander(f"📂 {sector_name} ({len(sector_symbols)})", expanded=bool(search_text.strip())):
                         sector_all = all(sym in selected_symbols for sym in sector_symbols)
                         sector_checked = st.checkbox("Select all in this sector", value=sector_all, key=sector_key)
@@ -297,7 +297,7 @@ else:
                         cols = st.columns(2)
                         for i, row in enumerate(rows):
                             label = f"{row.Symbol} — {row.Company}"
-                            stock_key = sector_key + "_stock_" + re.sub(r"[^A-Za-z0-9]+", "_", row.Symbol)
+                            stock_key = sector_key + "_stock_" + "".join(c if c.isalnum() else "_" for c in row.Symbol)
                             checked = cols[i % 2].checkbox(label, value=(row.Symbol in selected_symbols), key=stock_key)
                             if checked:
                                 selected_symbols.add(row.Symbol)
