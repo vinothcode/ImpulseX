@@ -1,7 +1,10 @@
 from __future__ import annotations
 import csv
 import io
+import json
+import gzip
 import threading
+import requests
 from datetime import datetime, timedelta
 from collections import deque
 
@@ -22,7 +25,103 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 st.title("📈 ImpulseX — ORB Intraday Monitor")
+
 st.caption("Upstox Market Data Feed V3 · NSE cash equities · Paper trading only · Asia/Kolkata")
+
+# Official Nifty Indices constituent files. Each file includes company and industry/sector data.
+INDEX_CSV_URLS = {
+    "NIFTY 50": "https://www.niftyindices.com/IndexConstituent/ind_nifty50list.csv",
+    "NIFTY NEXT 50": "https://www.niftyindices.com/IndexConstituent/ind_niftynext50list.csv",
+    "NIFTY 100": "https://www.niftyindices.com/IndexConstituent/ind_nifty100list.csv",
+    "NIFTY 200": "https://www.niftyindices.com/IndexConstituent/ind_nifty200list.csv",
+    "NIFTY 500": "https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv",
+    "NIFTY MIDCAP 150": "https://www.niftyindices.com/IndexConstituent/ind_niftymidcap150list.csv",
+    "NIFTY MIDCAP 100": "https://www.niftyindices.com/IndexConstituent/ind_niftymidcap100list.csv",
+    "NIFTY MIDCAP 50": "https://www.niftyindices.com/IndexConstituent/ind_niftymidcap50list.csv",
+    "NIFTY SMALLCAP 250": "https://www.niftyindices.com/IndexConstituent/ind_niftysmallcap250list.csv",
+    "NIFTY SMALLCAP 100": "https://www.niftyindices.com/IndexConstituent/ind_niftysmallcap100list.csv",
+    "NIFTY SMALLCAP 50": "https://www.niftyindices.com/IndexConstituent/ind_niftysmallcap50list.csv",
+    "NIFTY BANK": "https://www.niftyindices.com/IndexConstituent/ind_niftybanklist.csv",
+    "NIFTY FINANCIAL SERVICES": "https://www.niftyindices.com/IndexConstituent/ind_niftyfinancialserviceslist.csv",
+    "NIFTY IT": "https://www.niftyindices.com/IndexConstituent/ind_niftyitlist.csv",
+    "NIFTY AUTO": "https://www.niftyindices.com/IndexConstituent/ind_niftyautolist.csv",
+    "NIFTY PHARMA": "https://www.niftyindices.com/IndexConstituent/ind_niftypharmalist.csv",
+    "NIFTY FMCG": "https://www.niftyindices.com/IndexConstituent/ind_niftyfmcglist.csv",
+    "NIFTY METAL": "https://www.niftyindices.com/IndexConstituent/ind_niftymetallist.csv",
+    "NIFTY REALTY": "https://www.niftyindices.com/IndexConstituent/ind_niftyrealtylist.csv",
+    "NIFTY MEDIA": "https://www.niftyindices.com/IndexConstituent/ind_niftymedialist.csv",
+    "NIFTY ENERGY": "https://www.niftyindices.com/IndexConstituent/ind_niftyenergylist.csv",
+    "NIFTY PSU BANK": "https://www.niftyindices.com/IndexConstituent/ind_niftypsubanklist.csv",
+    "NIFTY PRIVATE BANK": "https://www.niftyindices.com/IndexConstituent/ind_niftyprivatebanklist.csv",
+    "NIFTY HEALTHCARE": "https://www.niftyindices.com/IndexConstituent/ind_niftyhealthcarelist.csv",
+    "NIFTY OIL & GAS": "https://www.niftyindices.com/IndexConstituent/ind_niftyoilgaslist.csv",
+    "NIFTY CONSUMER DURABLES": "https://www.niftyindices.com/IndexConstituent/ind_niftyconsumerdurableslist.csv",
+}
+
+@st.cache_data(ttl=21600, show_spinner=False)
+def load_nse_universe():
+    """Download index members from Nifty Indices; return one row per NSE symbol."""
+    records = {}
+    errors = []
+    headers = {"User-Agent": "Mozilla/5.0", "Accept": "text/csv,*/*"}
+    for index_name, url in INDEX_CSV_URLS.items():
+        try:
+            response = requests.get(url, headers=headers, timeout=18)
+            response.raise_for_status()
+            frame = pd.read_csv(io.BytesIO(response.content))
+            frame.columns = [str(c).strip() for c in frame.columns]
+            symbol_col = next((c for c in frame.columns if c.lower() in ("symbol", "trading symbol")), None)
+            name_col = next((c for c in frame.columns if "company" in c.lower() or c.lower() == "name"), None)
+            sector_col = next((c for c in frame.columns if c.lower() in ("industry", "sector")), None)
+            if not symbol_col:
+                errors.append(f"{index_name}: no Symbol column")
+                continue
+            for _, row in frame.iterrows():
+                sym = str(row.get(symbol_col, "")).strip().upper()
+                if not sym or sym in ("NAN", "-", "NA"):
+                    continue
+                rec = records.setdefault(sym, {"Symbol": sym, "Company": sym, "Sector": "Unclassified", "Indices": set()})
+                if name_col and pd.notna(row.get(name_col)):
+                    rec["Company"] = str(row.get(name_col)).strip()
+                if sector_col and pd.notna(row.get(sector_col)):
+                    rec["Sector"] = str(row.get(sector_col)).strip()
+                rec["Indices"].add(index_name)
+        except Exception as exc:
+            errors.append(f"{index_name}: {exc}")
+    # Add the complete Upstox NSE cash-equity master as a catch-all, so
+    # non-index NSE listings also appear (their sector stays Unclassified
+    # unless an index constituent file provides an industry label).
+    try:
+        master_url = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
+        master_response = requests.get(master_url, headers=headers, timeout=30)
+        master_response.raise_for_status()
+        raw_master = master_response.content
+        try:
+            raw_master = gzip.decompress(raw_master)
+        except OSError:
+            pass
+        master_data = json.loads(raw_master.decode("utf-8"))
+        if isinstance(master_data, dict):
+            master_data = master_data.get("data", master_data.get("instruments", []))
+        for item in master_data:
+            if item.get("segment") == "NSE_EQ" and item.get("instrument_type") == "EQ":
+                sym = str(item.get("trading_symbol", "")).strip().upper()
+                if not sym:
+                    continue
+                rec = records.setdefault(sym, {"Symbol": sym, "Company": str(item.get("name") or sym), "Sector": "Unclassified", "Indices": set()})
+                if rec["Company"] == sym and item.get("name"):
+                    rec["Company"] = str(item.get("name")).strip()
+    except Exception as exc:
+        errors.append(f"Upstox NSE equity master: {exc}")
+
+    rows = []
+    for rec in records.values():
+        rec["Indices"] = ", ".join(sorted(rec["Indices"]))
+        rows.append(rec)
+    result = pd.DataFrame(rows, columns=["Symbol", "Company", "Sector", "Indices"])
+    if not result.empty:
+        result = result.sort_values(["Sector", "Symbol"]).reset_index(drop=True)
+    return result, errors
 
 # All callbacks update plain Python state only; Streamlit rendering stays on the main script thread.
 if "orb_logs" not in st.session_state:
@@ -133,6 +232,92 @@ if run_bt:
             st.success(f"Backtest complete: {len(rows)} eligible sessions evaluated.")
     except Exception as exc:
         st.error(f"Backtest failed: {exc}")
+
+# Multi-stock universe and capital allocation planner.
+st.divider()
+st.header("🧺 Stock Universe & Fund Allocation")
+st.caption("Browse the NSE cash-equity master and Nifty index constituents by sector/index, select multiple symbols, and prepare a paper allocation plan. Non-index NSE listings are shown as Unclassified when no index industry label is available. This planner does not place orders or automatically subscribe the live feed to every selected stock.")
+with st.spinner("Loading NSE index constituents and sector classifications…"):
+    universe, universe_errors = load_nse_universe()
+if universe.empty:
+    st.error("Could not download the Nifty Indices constituent files. Check the app's internet access and retry.")
+    if universe_errors:
+        with st.expander("Data-source diagnostics"):
+            st.write(universe_errors[:12])
+else:
+    u1, u2, u3 = st.columns([1.1, 1.1, 1.3])
+    index_options = ["All loaded indices"] + sorted(INDEX_CSV_URLS.keys())
+    with u1:
+        chosen_indices = st.multiselect("Filter by index", sorted(INDEX_CSV_URLS.keys()), default=["NIFTY 500"])
+    with u2:
+        sectors = sorted(universe["Sector"].fillna("Unclassified").unique().tolist())
+        chosen_sectors = st.multiselect("Filter by sector", sectors, default=[])
+    with u3:
+        search_text = st.text_input("Search company / symbol", placeholder="e.g. RELIANCE, HDFC, Tata")
+
+    filtered = universe.copy()
+    if chosen_indices:
+        filtered = filtered[filtered["Indices"].apply(lambda x: any(idx in x.split(", ") for idx in chosen_indices))]
+    if chosen_sectors:
+        filtered = filtered[filtered["Sector"].isin(chosen_sectors)]
+    if search_text.strip():
+        q = search_text.strip().lower()
+        filtered = filtered[filtered["Symbol"].str.lower().str.contains(q, na=False) | filtered["Company"].str.lower().str.contains(q, na=False)]
+
+    st.write(f"**{len(filtered):,} stocks** in current filter · **{len(universe):,} unique constituents** loaded across the index set")
+    st.dataframe(filtered, use_container_width=True, hide_index=True, height=260)
+
+    symbol_labels = {f"{r.Symbol} — {r.Company}": r.Symbol for r in filtered.itertuples()}
+    all_labels = list(symbol_labels.keys())
+    if "portfolio_selected_symbols" not in st.session_state:
+        st.session_state.portfolio_selected_symbols = []
+    current_labels = [label for label, sym in symbol_labels.items() if sym in st.session_state.portfolio_selected_symbols]
+    selected_labels = st.multiselect("Select multiple stocks for allocation", options=all_labels, default=current_labels, key="portfolio_stock_picker")
+    st.session_state.portfolio_selected_symbols = [symbol_labels[x] for x in selected_labels]
+
+    p1, p2, p3 = st.columns([1, 1, 1])
+    with p1:
+        total_funds = st.number_input("Total funds to allocate (₹)", min_value=0.0, value=100000.0, step=5000.0, format="%.2f")
+    with p2:
+        allocation_mode = st.radio("Allocation method", ["Equal allocation", "Custom percentage"], horizontal=False)
+    with p3:
+        st.metric("Selected stocks", len(st.session_state.portfolio_selected_symbols))
+
+    selected = universe[universe["Symbol"].isin(st.session_state.portfolio_selected_symbols)].copy()
+    if selected.empty:
+        st.info("Choose one or more stocks above to prepare an allocation plan.")
+    else:
+        n = len(selected)
+        if allocation_mode == "Equal allocation":
+            selected["Allocation %"] = 100.0 / n
+        else:
+            if "portfolio_custom_weights" not in st.session_state:
+                st.session_state.portfolio_custom_weights = {}
+            selected["Allocation %"] = [float(st.session_state.portfolio_custom_weights.get(sym, 100.0/n)) for sym in selected["Symbol"]]
+            weights_editor = selected[["Symbol", "Company", "Sector", "Allocation %"]].copy()
+            edited = st.data_editor(weights_editor, key="portfolio_weights_editor", hide_index=True, use_container_width=True,
+                                    disabled=["Symbol", "Company", "Sector"],
+                                    column_config={"Allocation %": st.column_config.NumberColumn("Allocation %", min_value=0.0, max_value=100.0, step=0.5, format="%.2f%%")})
+            st.session_state.portfolio_custom_weights = dict(zip(edited["Symbol"], edited["Allocation %"].fillna(0).astype(float)))
+            selected["Allocation %"] = selected["Symbol"].map(st.session_state.portfolio_custom_weights).fillna(0.0)
+        weight_total = float(selected["Allocation %"].sum())
+        selected["Allocated Funds (₹)"] = selected["Allocation %"] * total_funds / 100.0
+        selected["Unallocated / Overallocated (₹)"] = 0.0
+        if allocation_mode == "Custom percentage":
+            st.caption(f"Custom weights total: {weight_total:.2f}%")
+        if weight_total > 100.0001:
+            st.error(f"Allocation exceeds 100% by {weight_total-100:.2f}%. Reduce the weights before using this plan.")
+        else:
+            remaining = max(0.0, total_funds - float(selected["Allocated Funds (₹)"].sum()))
+            st.success(f"Allocated: ₹{selected['Allocated Funds (₹)'].sum():,.2f} · Remaining: ₹{remaining:,.2f}")
+        allocation_view = selected[["Symbol", "Company", "Sector", "Indices", "Allocation %", "Allocated Funds (₹)"]].copy()
+        st.dataframe(allocation_view, use_container_width=True, hide_index=True)
+        csv_out = allocation_view.to_csv(index=False).encode("utf-8-sig")
+        st.download_button("⬇ Download allocation plan CSV", data=csv_out, file_name="ImpulseX_stock_fund_allocation.csv", mime="text/csv")
+        st.caption("Allocation is a planning amount only. Share quantities, brokerage, taxes, liquidity checks and live prices are not included in this version.")
+    if universe_errors:
+        with st.expander(f"Index data warnings ({len(universe_errors)})"):
+            st.write(universe_errors)
 
 @st.fragment(run_every="2s")
 def live_dashboard():
