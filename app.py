@@ -1,10 +1,18 @@
 from pathlib import Path
-import runpy, sys, zipfile
+import runpy
+import sys
 
-root = Path(__file__).resolve().parent
-bundle = root / "streamlit_source.zip"
-runtime = root / ".streamlit_runtime"
-with zipfile.ZipFile(bundle) as archive:
-    archive.extractall(runtime)
-sys.path.insert(0, str(runtime))
-runpy.run_path(str(runtime / "streamlit_app.py"), run_name="__main__")
+ROOT = Path(__file__).resolve().parent
+APP_FILE = ROOT / "streamlit_app.py"
+CORE_FILE = ROOT / "orb_core.py"
+
+missing = [p.name for p in (APP_FILE, CORE_FILE) if not p.is_file()]
+if missing:
+    raise FileNotFoundError(
+        "Missing Streamlit source file(s): "
+        + ", ".join(missing)
+        + ". Upload streamlit_app.py and orb_core.py to the repository root."
+    )
+
+sys.path.insert(0, str(ROOT))
+runpy.run_path(str(APP_FILE), run_name="__main__")
