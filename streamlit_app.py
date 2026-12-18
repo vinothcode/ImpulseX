@@ -283,25 +283,25 @@ else:
         st.session_state.portfolio_selected_symbols = []
     selected_symbols = set(st.session_state.portfolio_selected_symbols)
 
-    # Hierarchical checkbox tree: Index -> Sector -> Stock.
-    # A stock appearing in multiple indices has an index-specific checkbox key,
-    # while selection is stored by symbol so it is included only once in allocation.
+    # Build independent index and sector trees. The same symbol may appear in
+    # both trees; selection remains unique by symbol for allocation purposes.
     index_groups = {}
+    sector_groups = {}
     for row in filtered.itertuples():
         memberships = [x.strip() for x in str(row.Indices).split(",") if x.strip()]
         if not memberships:
             memberships = ["Unclassified NSE Equities"]
         for index_name in memberships:
-            index_groups.setdefault(index_name, {}).setdefault(str(row.Sector or "Unclassified"), []).append(row)
+            index_groups.setdefault(index_name, []).append(row)
+        sector_groups.setdefault(str(row.Sector or "Unclassified"), []).append(row)
 
-    # Canonical selection lives only in portfolio_selected_symbols.
-    # Every selection action bumps an epoch, recreating checkbox widget keys so
-    # Streamlit cannot reuse stale child checkbox values from a previous render.
+    # Canonical selection is the symbol set. Epoch-based keys refresh the visible
+    # checkboxes after parent/global actions, preventing stale Streamlit widget state.
     if "portfolio_widget_epoch" not in st.session_state:
         st.session_state.portfolio_widget_epoch = 0
     epoch = int(st.session_state.portfolio_widget_epoch)
     selected_symbols = set(st.session_state.portfolio_selected_symbols)
-    all_filtered_symbols = sorted({str(r.Symbol) for groups in index_groups.values() for rows in groups.values() for r in rows})
+    all_filtered_symbols = sorted({str(r.Symbol) for rows in index_groups.values() for r in rows})
 
     control_cols = st.columns(2)
     if control_cols[0].button("☑ Select all filtered stocks", use_container_width=True, key=f"portfolio_select_all_filtered_{epoch}"):
@@ -315,51 +315,60 @@ else:
 
     with st.container(border=True):
         st.markdown("**Stock selection tree**")
-        st.caption("Expand an index, then a sector. Parent checkboxes select or clear all stocks beneath them.")
+        st.caption("Index and sector lists are independent. Expanding an index shows its individual stocks directly; the same stock can also appear under its sector.")
+        st.markdown("#### 📊 Index-wise stock list")
         for index_name in sorted(index_groups):
-            sector_groups = index_groups[index_name]
-            index_rows = [r for rows in sector_groups.values() for r in rows]
-            index_symbols = sorted({str(r.Symbol) for r in index_rows})
-            index_key_base = "portfolio_tree_index_" + "".join(ch if ch.isalnum() else "_" for ch in index_name)
-            index_key = f"{index_key_base}_{epoch}"
-            with st.expander(f"📁 {index_name} ({len(index_symbols)} stocks)", expanded=bool(search_text.strip())):
-                index_all = bool(index_symbols) and all(sym in selected_symbols for sym in index_symbols)
+            rows = sorted(index_groups[index_name], key=lambda r: r.Symbol)
+            symbols = sorted({str(r.Symbol) for r in rows})
+            key_base = "portfolio_index_" + "".join(ch if ch.isalnum() else "_" for ch in index_name)
+            parent_key = f"{key_base}_{epoch}"
+            with st.expander(f"📁 {index_name} ({len(symbols)} stocks)", expanded=bool(search_text.strip())):
+                index_all = bool(symbols) and all(sym in selected_symbols for sym in symbols)
                 st.checkbox(
                     "Select all stocks in this index",
                     value=index_all,
-                    key=index_key,
+                    key=parent_key,
                     on_change=_apply_group_selection,
-                    args=(index_symbols, index_key),
+                    args=(symbols, parent_key),
                 )
-                for sector_name in sorted(sector_groups):
-                    rows = sorted(sector_groups[sector_name], key=lambda r: r.Symbol)
-                    sector_symbols = sorted({str(r.Symbol) for r in rows})
-                    sector_key_base = index_key_base + "_sector_" + "".join(ch if ch.isalnum() else "_" for ch in sector_name)
-                    sector_key = f"{sector_key_base}_{epoch}"
-                    with st.expander(f"📂 {sector_name} ({len(sector_symbols)})", expanded=bool(search_text.strip())):
-                        sector_all = bool(sector_symbols) and all(sym in selected_symbols for sym in sector_symbols)
-                        st.checkbox(
-                            "Select all in this sector",
-                            value=sector_all,
-                            key=sector_key,
-                            on_change=_apply_group_selection,
-                            args=(sector_symbols, sector_key),
-                        )
-                        cols = st.columns(2)
-                        for i, row in enumerate(rows):
-                            symbol_value = str(row.Symbol)
-                            label = f"{symbol_value} — {row.Company}"
-                            stock_key = f"{sector_key_base}_stock_{symbol_value}_{epoch}"
-                            cols[i % 2].checkbox(
-                                label,
-                                value=(symbol_value in selected_symbols),
-                                key=stock_key,
-                                on_change=_apply_stock_selection,
-                                args=(symbol_value, stock_key),
-                            )
+                cols = st.columns(2)
+                for i, row in enumerate(rows):
+                    symbol = str(row.Symbol)
+                    stock_key = f"{key_base}_stock_{symbol}_{epoch}"
+                    cols[i % 2].checkbox(
+                        f"{symbol} — {row.Company}",
+                        value=(symbol in selected_symbols),
+                        key=stock_key,
+                        on_change=_apply_stock_selection,
+                        args=(symbol, stock_key),
+                    )
 
-    # Parent and child widgets all reflect this one canonical selection set.
-    st.session_state.portfolio_selected_symbols = sorted(selected_symbols)
+        st.markdown("#### 🏭 Sector-wise stock list")
+        for sector_name in sorted(sector_groups):
+            rows = sorted(sector_groups[sector_name], key=lambda r: r.Symbol)
+            symbols = sorted({str(r.Symbol) for r in rows})
+            key_base = "portfolio_sector_" + "".join(ch if ch.isalnum() else "_" for ch in sector_name)
+            parent_key = f"{key_base}_{epoch}"
+            with st.expander(f"📂 {sector_name} ({len(symbols)} stocks)", expanded=bool(search_text.strip())):
+                sector_all = bool(symbols) and all(sym in selected_symbols for sym in symbols)
+                st.checkbox(
+                    "Select all stocks in this sector",
+                    value=sector_all,
+                    key=parent_key,
+                    on_change=_apply_group_selection,
+                    args=(symbols, parent_key),
+                )
+                cols = st.columns(2)
+                for i, row in enumerate(rows):
+                    symbol = str(row.Symbol)
+                    stock_key = f"{key_base}_stock_{symbol}_{epoch}"
+                    cols[i % 2].checkbox(
+                        f"{symbol} — {row.Company}",
+                        value=(symbol in selected_symbols),
+                        key=stock_key,
+                        on_change=_apply_stock_selection,
+                        args=(symbol, stock_key),
+                    )
 
     p1, p2, p3 = st.columns([1, 1, 1])
     with p1:
