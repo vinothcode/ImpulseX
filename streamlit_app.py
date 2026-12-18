@@ -361,20 +361,18 @@ else:
     # Read the authoritative selection after all keyed widgets have run.
     # Parent callbacks synchronize child keys before this render, so stale widget
     # values cannot undo a bulk selection.
-    selected_symbols = set(st.session_state.portfolio_selected_symbols)
+    checked_symbols = set()
     for index_name, sector_groups in index_groups.items():
-        for rows in sector_groups.values():
+        for sector_name, rows in sector_groups.items():
             for row in rows:
                 stock_key = (
                     "portfolio_tree_index_" + "".join(ch if ch.isalnum() else "_" for ch in index_name)
-                    + "_sector_" + "".join(ch if ch.isalnum() else "_" for ch in str(row.Sector or "Unclassified"))
+                    + "_sector_" + "".join(ch if ch.isalnum() else "_" for ch in str(sector_name))
                     + "_stock_" + "".join(ch if ch.isalnum() else "_" for ch in row.Symbol)
                 )
                 if st.session_state.get(stock_key, False):
-                    selected_symbols.add(row.Symbol)
-                else:
-                    selected_symbols.discard(row.Symbol)
-    st.session_state.portfolio_selected_symbols = sorted(selected_symbols)
+                    checked_symbols.add(row.Symbol)
+    st.session_state.portfolio_selected_symbols = sorted(checked_symbols)
 
     p1, p2, p3 = st.columns([1, 1, 1])
     with p1:
