@@ -245,35 +245,64 @@ if universe.empty:
         with st.expander("Data-source diagnostics"):
             st.write(universe_errors[:12])
 else:
-    u1, u2, u3 = st.columns([1.1, 1.1, 1.3])
-    index_options = ["All loaded indices"] + sorted(INDEX_CSV_URLS.keys())
-    with u1:
-        chosen_indices = st.multiselect("Filter by index", sorted(INDEX_CSV_URLS.keys()), default=["NIFTY 500"])
-    with u2:
-        sectors = sorted(universe["Sector"].fillna("Unclassified").unique().tolist())
-        chosen_sectors = st.multiselect("Filter by sector", sectors, default=[])
-    with u3:
-        search_text = st.text_input("Search company / symbol", placeholder="e.g. RELIANCE, HDFC, Tata")
-
+    search_text = st.text_input("Search company / symbol", placeholder="e.g. RELIANCE, HDFC, Tata", key="portfolio_tree_search")
     filtered = universe.copy()
-    if chosen_indices:
-        filtered = filtered[filtered["Indices"].apply(lambda x: any(idx in x.split(", ") for idx in chosen_indices))]
-    if chosen_sectors:
-        filtered = filtered[filtered["Sector"].isin(chosen_sectors)]
     if search_text.strip():
         q = search_text.strip().lower()
         filtered = filtered[filtered["Symbol"].str.lower().str.contains(q, na=False) | filtered["Company"].str.lower().str.contains(q, na=False)]
 
-    st.write(f"**{len(filtered):,} stocks** in current filter · **{len(universe):,} unique constituents** loaded across the index set")
-    st.dataframe(filtered, use_container_width=True, hide_index=True, height=260)
-
-    symbol_labels = {f"{r.Symbol} — {r.Company}": r.Symbol for r in filtered.itertuples()}
-    all_labels = list(symbol_labels.keys())
+    st.write(f"**{len(filtered):,} stocks** in current search · **{len(universe):,} unique NSE equities / index constituents** loaded")
     if "portfolio_selected_symbols" not in st.session_state:
         st.session_state.portfolio_selected_symbols = []
-    current_labels = [label for label, sym in symbol_labels.items() if sym in st.session_state.portfolio_selected_symbols]
-    selected_labels = st.multiselect("Select multiple stocks for allocation", options=all_labels, default=current_labels, key="portfolio_stock_picker")
-    st.session_state.portfolio_selected_symbols = [symbol_labels[x] for x in selected_labels]
+    selected_symbols = set(st.session_state.portfolio_selected_symbols)
+
+    # Hierarchical checkbox tree: Index -> Sector -> Stock.
+    # A stock appearing in multiple indices has an index-specific checkbox key,
+    # while selection is stored by symbol so it is included only once in allocation.
+    index_groups = {}
+    for row in filtered.itertuples():
+        memberships = [x.strip() for x in str(row.Indices).split(",") if x.strip()]
+        if not memberships:
+            memberships = ["Unclassified NSE Equities"]
+        for index_name in memberships:
+            index_groups.setdefault(index_name, {}).setdefault(str(row.Sector or "Unclassified"), []).append(row)
+
+    with st.container(border=True):
+        st.markdown("**Stock selection tree**")
+        st.caption("Expand an index, then a sector. Use the checkboxes to select an entire index, sector, or individual stock.")
+        for index_name in sorted(index_groups):
+            sector_groups = index_groups[index_name]
+            index_rows = [r for rows in sector_groups.values() for r in rows]
+            index_symbols = sorted({r.Symbol for r in index_rows})
+            index_key = "portfolio_tree_index_" + re.sub(r"[^A-Za-z0-9]+", "_", index_name)
+            with st.expander(f"📁 {index_name} ({len(index_symbols)} stocks)", expanded=bool(search_text.strip())):
+                index_all = all(sym in selected_symbols for sym in index_symbols)
+                index_checked = st.checkbox("Select all stocks in this index", value=index_all, key=index_key)
+                if index_checked:
+                    selected_symbols.update(index_symbols)
+                elif index_all:
+                    selected_symbols.difference_update(index_symbols)
+                for sector_name in sorted(sector_groups):
+                    rows = sorted(sector_groups[sector_name], key=lambda r: r.Symbol)
+                    sector_symbols = sorted({r.Symbol for r in rows})
+                    sector_key = index_key + "_sector_" + re.sub(r"[^A-Za-z0-9]+", "_", sector_name)
+                    with st.expander(f"📂 {sector_name} ({len(sector_symbols)})", expanded=bool(search_text.strip())):
+                        sector_all = all(sym in selected_symbols for sym in sector_symbols)
+                        sector_checked = st.checkbox("Select all in this sector", value=sector_all, key=sector_key)
+                        if sector_checked:
+                            selected_symbols.update(sector_symbols)
+                        elif sector_all:
+                            selected_symbols.difference_update(sector_symbols)
+                        cols = st.columns(2)
+                        for i, row in enumerate(rows):
+                            label = f"{row.Symbol} — {row.Company}"
+                            stock_key = sector_key + "_stock_" + re.sub(r"[^A-Za-z0-9]+", "_", row.Symbol)
+                            checked = cols[i % 2].checkbox(label, value=(row.Symbol in selected_symbols), key=stock_key)
+                            if checked:
+                                selected_symbols.add(row.Symbol)
+                            else:
+                                selected_symbols.discard(row.Symbol)
+    st.session_state.portfolio_selected_symbols = sorted(selected_symbols)
 
     p1, p2, p3 = st.columns([1, 1, 1])
     with p1:
