@@ -124,6 +124,19 @@ def load_nse_universe():
         result = result.sort_values(["Sector", "Symbol"]).reset_index(drop=True)
     return result, errors
 
+def _apply_group_selection(symbols, parent_key, child_keys):
+    """Callback: synchronize parent checkbox, child widgets and unique symbol selection."""
+    checked = bool(st.session_state.get(parent_key, False))
+    chosen = set(st.session_state.get("portfolio_selected_symbols", []))
+    if checked:
+        chosen.update(symbols)
+    else:
+        chosen.difference_update(symbols)
+    st.session_state.portfolio_selected_symbols = sorted(chosen)
+    for child_key in child_keys:
+        st.session_state[child_key] = checked
+
+
 # All callbacks update plain Python state only; Streamlit rendering stays on the main script thread.
 if "orb_logs" not in st.session_state:
     st.session_state.orb_logs = deque(maxlen=150)
@@ -306,22 +319,36 @@ else:
             index_key = "portfolio_tree_index_" + "".join(c if c.isalnum() else "_" for c in index_name)
             with st.expander(f"📁 {index_name} ({len(index_symbols)} stocks)", expanded=bool(search_text.strip())):
                 index_all = all(sym in selected_symbols for sym in index_symbols)
-                index_checked = st.checkbox("Select all stocks in this index", value=index_all, key=index_key)
-                if index_checked:
-                    selected_symbols.update(index_symbols)
-                elif index_all:
-                    selected_symbols.difference_update(index_symbols)
+                index_child_keys = []
+                for sec_name, sec_rows in sector_groups.items():
+                    sec_key_for_children = index_key + "_sector_" + "".join(ch if ch.isalnum() else "_" for ch in sec_name)
+                    index_child_keys.append(sec_key_for_children)
+                    for child_row in sec_rows:
+                        index_child_keys.append(sec_key_for_children + "_stock_" + "".join(ch if ch.isalnum() else "_" for ch in child_row.Symbol))
+                st.checkbox(
+                    "Select all stocks in this index",
+                    value=index_all,
+                    key=index_key,
+                    on_change=_apply_group_selection,
+                    args=(index_symbols, index_key, index_child_keys),
+                )
                 for sector_name in sorted(sector_groups):
                     rows = sorted(sector_groups[sector_name], key=lambda r: r.Symbol)
                     sector_symbols = sorted({r.Symbol for r in rows})
                     sector_key = index_key + "_sector_" + "".join(c if c.isalnum() else "_" for c in sector_name)
                     with st.expander(f"📂 {sector_name} ({len(sector_symbols)})", expanded=bool(search_text.strip())):
                         sector_all = all(sym in selected_symbols for sym in sector_symbols)
-                        sector_checked = st.checkbox("Select all in this sector", value=sector_all, key=sector_key)
-                        if sector_checked:
-                            selected_symbols.update(sector_symbols)
-                        elif sector_all:
-                            selected_symbols.difference_update(sector_symbols)
+                        sector_child_keys = [
+                            sector_key + "_stock_" + "".join(ch if ch.isalnum() else "_" for ch in row.Symbol)
+                            for row in rows
+                        ]
+                        st.checkbox(
+                            "Select all in this sector",
+                            value=sector_all,
+                            key=sector_key,
+                            on_change=_apply_group_selection,
+                            args=(sector_symbols, sector_key, sector_child_keys),
+                        )
                         cols = st.columns(2)
                         for i, row in enumerate(rows):
                             label = f"{row.Symbol} — {row.Company}"
@@ -331,6 +358,22 @@ else:
                                 selected_symbols.add(row.Symbol)
                             else:
                                 selected_symbols.discard(row.Symbol)
+    # Read the authoritative selection after all keyed widgets have run.
+    # Parent callbacks synchronize child keys before this render, so stale widget
+    # values cannot undo a bulk selection.
+    selected_symbols = set(st.session_state.portfolio_selected_symbols)
+    for index_name, sector_groups in index_groups.items():
+        for rows in sector_groups.values():
+            for row in rows:
+                stock_key = (
+                    "portfolio_tree_index_" + "".join(ch if ch.isalnum() else "_" for ch in index_name)
+                    + "_sector_" + "".join(ch if ch.isalnum() else "_" for ch in str(row.Sector or "Unclassified"))
+                    + "_stock_" + "".join(ch if ch.isalnum() else "_" for ch in row.Symbol)
+                )
+                if st.session_state.get(stock_key, False):
+                    selected_symbols.add(row.Symbol)
+                else:
+                    selected_symbols.discard(row.Symbol)
     st.session_state.portfolio_selected_symbols = sorted(selected_symbols)
 
     p1, p2, p3 = st.columns([1, 1, 1])
