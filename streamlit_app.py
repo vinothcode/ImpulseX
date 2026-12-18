@@ -124,22 +124,6 @@ def load_nse_universe():
         result = result.sort_values(["Sector", "Symbol"]).reset_index(drop=True)
     return result, errors
 
-def _sync_tree_group(symbols, widget_keys):
-    """Propagate an index/sector checkbox change to its child stock checkboxes."""
-    chosen = set(st.session_state.get("portfolio_selected_symbols", []))
-    parent_keys = [k for k in widget_keys if k.startswith("portfolio_tree_index_") or "_sector_" in k]
-    # The callback's first key is the parent checkbox whose state changed.
-    parent_key = st.session_state.get("_active_tree_parent_key")
-    checked = bool(st.session_state.get(parent_key, False)) if parent_key else False
-    if checked:
-        chosen.update(symbols)
-    else:
-        chosen.difference_update(symbols)
-    st.session_state.portfolio_selected_symbols = sorted(chosen)
-    for key in widget_keys:
-        st.session_state[key] = checked
-
-
 # All callbacks update plain Python state only; Streamlit rendering stays on the main script thread.
 if "orb_logs" not in st.session_state:
     st.session_state.orb_logs = deque(maxlen=150)
