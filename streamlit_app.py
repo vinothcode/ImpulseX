@@ -124,6 +124,22 @@ def load_nse_universe():
         result = result.sort_values(["Sector", "Symbol"]).reset_index(drop=True)
     return result, errors
 
+def _sync_tree_group(symbols, widget_keys):
+    """Propagate an index/sector checkbox change to its child stock checkboxes."""
+    chosen = set(st.session_state.get("portfolio_selected_symbols", []))
+    parent_keys = [k for k in widget_keys if k.startswith("portfolio_tree_index_") or "_sector_" in k]
+    # The callback's first key is the parent checkbox whose state changed.
+    parent_key = st.session_state.get("_active_tree_parent_key")
+    checked = bool(st.session_state.get(parent_key, False)) if parent_key else False
+    if checked:
+        chosen.update(symbols)
+    else:
+        chosen.difference_update(symbols)
+    st.session_state.portfolio_selected_symbols = sorted(chosen)
+    for key in widget_keys:
+        st.session_state[key] = checked
+
+
 # All callbacks update plain Python state only; Streamlit rendering stays on the main script thread.
 if "orb_logs" not in st.session_state:
     st.session_state.orb_logs = deque(maxlen=150)
@@ -267,6 +283,34 @@ else:
             memberships = ["Unclassified NSE Equities"]
         for index_name in memberships:
             index_groups.setdefault(index_name, {}).setdefault(str(row.Sector or "Unclassified"), []).append(row)
+
+    # Global selection controls. Update widget state as well as the stored symbol set,
+    # otherwise Streamlit's keyed child checkboxes can retain stale values.
+    all_filtered_symbols = sorted({str(r.Symbol) for groups in index_groups.values() for rows in groups.values() for r in rows})
+    control_cols = st.columns(2)
+    if control_cols[0].button("☑ Select all filtered stocks", use_container_width=True, key="portfolio_select_all_filtered"):
+        st.session_state.portfolio_selected_symbols = sorted(set(st.session_state.portfolio_selected_symbols).union(all_filtered_symbols))
+        for idx_name, groups in index_groups.items():
+            idx_key = "portfolio_tree_index_" + "".join(ch if ch.isalnum() else "_" for ch in idx_name)
+            st.session_state[idx_key] = True
+            for sec_name, rows in groups.items():
+                sec_key = idx_key + "_sector_" + "".join(ch if ch.isalnum() else "_" for ch in sec_name)
+                st.session_state[sec_key] = True
+                for row in rows:
+                    stk_key = sec_key + "_stock_" + "".join(ch if ch.isalnum() else "_" for ch in row.Symbol)
+                    st.session_state[stk_key] = True
+    if control_cols[1].button("Clear all selections", use_container_width=True, key="portfolio_clear_all_filtered"):
+        st.session_state.portfolio_selected_symbols = []
+        for idx_name, groups in index_groups.items():
+            idx_key = "portfolio_tree_index_" + "".join(ch if ch.isalnum() else "_" for ch in idx_name)
+            st.session_state[idx_key] = False
+            for sec_name, rows in groups.items():
+                sec_key = idx_key + "_sector_" + "".join(ch if ch.isalnum() else "_" for ch in sec_name)
+                st.session_state[sec_key] = False
+                for row in rows:
+                    stk_key = sec_key + "_stock_" + "".join(ch if ch.isalnum() else "_" for ch in row.Symbol)
+                    st.session_state[stk_key] = False
+    selected_symbols = set(st.session_state.portfolio_selected_symbols)
 
     with st.container(border=True):
         st.markdown("**Stock selection tree**")
