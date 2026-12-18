@@ -324,13 +324,16 @@ else:
             parent_key = f"{key_base}_{epoch}"
             with st.expander(f"📁 {index_name} ({len(symbols)} stocks)", expanded=bool(search_text.strip())):
                 index_all = bool(symbols) and all(sym in selected_symbols for sym in symbols)
-                st.checkbox(
-                    "Select all stocks in this index",
-                    value=index_all,
-                    key=parent_key,
-                    on_change=_apply_group_selection,
-                    args=(symbols, parent_key),
-                )
+                action_cols = st.columns([1, 1, 2])
+                if action_cols[0].button("Select index", key=f"{key_base}_select_{epoch}", use_container_width=True):
+                    st.session_state.portfolio_selected_symbols = sorted(selected_symbols.union(symbols))
+                    _bump_portfolio_widget_epoch()
+                    st.rerun()
+                if action_cols[1].button("Clear index", key=f"{key_base}_clear_{epoch}", use_container_width=True):
+                    st.session_state.portfolio_selected_symbols = sorted(selected_symbols.difference(symbols))
+                    _bump_portfolio_widget_epoch()
+                    st.rerun()
+                action_cols[2].caption(f"{sum(sym in selected_symbols for sym in symbols)} / {len(symbols)} selected")
                 cols = st.columns(2)
                 for i, row in enumerate(rows):
                     symbol = str(row.Symbol)
@@ -351,13 +354,16 @@ else:
             parent_key = f"{key_base}_{epoch}"
             with st.expander(f"📂 {sector_name} ({len(symbols)} stocks)", expanded=bool(search_text.strip())):
                 sector_all = bool(symbols) and all(sym in selected_symbols for sym in symbols)
-                st.checkbox(
-                    "Select all stocks in this sector",
-                    value=sector_all,
-                    key=parent_key,
-                    on_change=_apply_group_selection,
-                    args=(symbols, parent_key),
-                )
+                action_cols = st.columns([1, 1, 2])
+                if action_cols[0].button("Select sector", key=f"{key_base}_select_{epoch}", use_container_width=True):
+                    st.session_state.portfolio_selected_symbols = sorted(selected_symbols.union(symbols))
+                    _bump_portfolio_widget_epoch()
+                    st.rerun()
+                if action_cols[1].button("Clear sector", key=f"{key_base}_clear_{epoch}", use_container_width=True):
+                    st.session_state.portfolio_selected_symbols = sorted(selected_symbols.difference(symbols))
+                    _bump_portfolio_widget_epoch()
+                    st.rerun()
+                action_cols[2].caption(f"{sum(sym in selected_symbols for sym in symbols)} / {len(symbols)} selected")
                 cols = st.columns(2)
                 for i, row in enumerate(rows):
                     symbol = str(row.Symbol)
