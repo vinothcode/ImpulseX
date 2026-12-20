@@ -201,6 +201,14 @@ if connect_clicked:
         st.session_state.orb_symbol = resolved
         seed = data.historical_today(token.strip(), instrument_key)
         engine.seed(seed)
+        level_to = (now_ist().date() - timedelta(days=1)).isoformat()
+        level_from = (now_ist().date() - timedelta(days=180)).isoformat()
+        daily_levels = data.historical_daily(token.strip(), instrument_key, level_from, level_to)
+        engine.set_daily_levels(daily_levels)
+        st.session_state.orb_logs.appendleft(
+            f"{now_ist():%H:%M:%S}  Loaded {len(engine.support_levels)} support and "
+            f"{len(engine.resistance_levels)} resistance levels from daily history."
+        )
         def on_tick(tick):
             engine.add_tick(tick)
         status_holder = st.session_state.orb_status_holder
@@ -225,6 +233,9 @@ if run_bt:
         with st.spinner("Downloading 1-minute candles and evaluating sessions…"):
             resolved, key = data.resolve(st.session_state.orb_symbol)
             candles = data.historical_range(token.strip(), key, bt_from.isoformat(), bt_to.isoformat())
+            level_from = (bt_from - timedelta(days=180)).isoformat()
+            level_to = (bt_to - timedelta(days=1)).isoformat()
+            daily_history = data.historical_daily(token.strip(), key, level_from, level_to) if bt_to > bt_from else []
             sessions = {}
             for candle in candles:
                 dt = candle["time"]
@@ -239,6 +250,8 @@ if run_bt:
                     continue
                 test_engine = ORBEngine()
                 test_engine.seed(bars)
+                prior_daily = [x for x in daily_history if x["time"].date() < day]
+                test_engine.set_daily_levels(prior_daily)
                 if test_engine.entry is None:
                     rows.append({"date":day.isoformat(),"symbol":resolved,"signal":"NO TRADE","entry_time":"","entry":"","initial_sl":"","exit_time":"","exit":"","pnl_per_share":0.0,"exit_reason":test_engine.reason})
                     continue
