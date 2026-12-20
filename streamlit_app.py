@@ -253,7 +253,7 @@ if run_bt:
                 prior_daily = [x for x in daily_history if x["time"].date() < day]
                 test_engine.set_daily_levels(prior_daily)
                 if test_engine.entry is None:
-                    rows.append({"date":day.isoformat(),"symbol":resolved,"signal":"NO TRADE","entry_time":"","entry":"","initial_sl":"","exit_time":"","exit":"","pnl_per_share":0.0,"exit_reason":test_engine.reason})
+                    rows.append({"date":day.isoformat(),"symbol":resolved,"signal":"NO TRADE","entry_time":"","entry":"","initial_sl":"","target":"","risk_reward":"","exit_time":"","exit":"","pnl_per_share":0.0,"exit_reason":test_engine.reason})
                     continue
                 exit_px = test_engine.exit_price
                 exit_dt = test_engine.exit_time
@@ -263,7 +263,7 @@ if run_bt:
                 pnl = (exit_px-test_engine.entry) * (1 if test_engine.direction == "BUY" else -1)
                 entry_bar = next((b for b in bars if b["time"].strftime("%H:%M") >= "09:30" and abs(b["c"]-test_engine.entry)<1e-8 and ((test_engine.direction=="BUY" and b["c"]>test_engine.or_high) or (test_engine.direction=="SELL" and b["c"]<test_engine.or_low))), None)
                 initial_sl = test_engine.or_low if test_engine.direction == "BUY" else test_engine.or_high
-                rows.append({"date":day.isoformat(),"symbol":resolved,"signal":test_engine.direction,"entry_time":entry_bar["time"].strftime("%H:%M") if entry_bar else "","entry":round(test_engine.entry,2),"initial_sl":round(initial_sl,2),"exit_time":exit_dt.strftime("%H:%M") if exit_dt else "","exit":round(exit_px,2),"pnl_per_share":round(pnl,2),"exit_reason":reason})
+                rows.append({"date":day.isoformat(),"symbol":resolved,"signal":test_engine.direction,"entry_time":entry_bar["time"].strftime("%H:%M") if entry_bar else "","entry":round(test_engine.entry,2),"initial_sl":round(initial_sl,2),"target":round(test_engine.target,2) if test_engine.target is not None else "","risk_reward":round(test_engine.reward_risk,2) if test_engine.reward_risk is not None else "","exit_time":exit_dt.strftime("%H:%M") if exit_dt else "","exit":round(exit_px,2),"pnl_per_share":round(pnl,2),"exit_reason":reason})
             st.session_state.orb_backtest_rows = rows
             trades = [r for r in rows if r["signal"] in ("BUY","SELL")]
             wins = sum(r["pnl_per_share"] > 0 for r in trades)
