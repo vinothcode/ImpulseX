@@ -466,6 +466,12 @@ def live_dashboard():
                 fig.add_hline(y=e.entry,line_dash="dot",line_color="#4c9aff",annotation_text=f"Entry {e.direction}")
                 if e.stop is not None:
                     fig.add_hline(y=e.stop,line_dash="dash",line_color="#ef6475",annotation_text="Stop")
+                if e.target is not None:
+                    fig.add_hline(y=e.target,line_dash="dash",line_color="#35c78a",annotation_text="3R+ S/R Target")
+            for level in e.support_levels[-5:]:
+                fig.add_hline(y=level,line_dash="dot",line_color="#35a7a0",opacity=0.35,annotation_text="Historical support")
+            for level in e.resistance_levels[-5:]:
+                fig.add_hline(y=level,line_dash="dot",line_color="#d99b43",opacity=0.35,annotation_text="Historical resistance")
             fig.update_layout(height=490,margin=dict(l=10,r=10,t=25,b=10),xaxis_rangeslider_visible=False,template="plotly_dark",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="#101827")
             st.plotly_chart(fig,use_container_width=True,config={"displayModeBar":True})
         else:
@@ -476,8 +482,11 @@ def live_dashboard():
         st.write("**Direction:**", e.direction or "—")
         st.write("**Entry:**", f"₹{e.entry:.2f}" if e.entry is not None else "—")
         st.write("**Stop loss:**", f"₹{e.stop:.2f}" if e.stop is not None else "—")
+        st.write("**Historical S/R target:**", f"₹{e.target:.2f}" if e.target is not None else "—")
+        st.write("**Risk : Reward:**", f"1 : {e.reward_risk:.2f}" if e.reward_risk is not None else "—")
         st.write("**Exit:**", f"₹{e.exit_price:.2f}" if e.exit_price is not None else "Open / —")
         st.write("**Reason:**", e.reason)
+        st.caption(f"Daily history levels loaded: {len(e.support_levels)} supports · {len(e.resistance_levels)} resistances")
         st.caption("One signal maximum per session. Paper trading only; no orders are transmitted.")
     with st.expander("Activity log", expanded=False):
         log_text = "\n".join(list(st.session_state.orb_logs)[:60]) or "No activity yet."
