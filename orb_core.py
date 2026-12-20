@@ -366,7 +366,10 @@ class ORBEngine:
 
         if entry_index is None:
             self.status = "NO ENTRY"
-            self.reason = f"No aligned breakout. Latest 5m={trend5}, 15m={trend15}."
+            if self.reason.startswith(("BUY skipped:", "SELL skipped:")):
+                self.reason += f" Latest 5m={trend5}, 15m={trend15}."
+            else:
+                self.reason = f"No aligned breakout. Latest 5m={trend5}, 15m={trend15}."
             return
 
         self.initial_risk = abs(self.entry - self.stop)
