@@ -100,6 +100,22 @@ class UpstoxData:
         out.sort(key=lambda x: x["time"])
         return out
 
+    def historical_daily(self, token, instrument_key, from_date, to_date):
+        """Fetch daily OHLC candles used to derive prior-session support/resistance."""
+        url = (f"{API_ROOT}/v3/historical-candle/{quote(instrument_key, safe='')}"
+               f"/days/1/{to_date}/{from_date}")
+        r = requests.get(url, headers={"Authorization": f"Bearer {token}",
+                                      "Accept": "application/json"}, timeout=30)
+        r.raise_for_status()
+        rows = r.json().get("data", {}).get("candles", [])
+        candles = []
+        for row in rows:
+            dt = parse_ts(row[0])
+            candles.append({"time": dt, "o": float(row[1]), "h": float(row[2]),
+                            "l": float(row[3]), "c": float(row[4]), "v": float(row[5] or 0)})
+        candles.sort(key=lambda x: x["time"])
+        return candles
+
     def historical_range(self, token, instrument_key, from_date, to_date):
         url = (f"{API_ROOT}/v3/historical-candle/{quote(instrument_key, safe='')}"
                f"/minutes/1/{to_date}/{from_date}")
@@ -208,7 +224,11 @@ class ORBEngine:
         self.or_low = None
         self.entry = None
         self.stop = None
+        self.target = None
         self.initial_risk = None
+        self.reward_risk = None
+        self.support_levels = []
+        self.resistance_levels = []
         self.direction = None
         self.status = "WAITING FOR OPENING RANGE"
         self.reason = "Waiting for 09:15–09:29 candles."
@@ -220,6 +240,27 @@ class ORBEngine:
     def seed(self, candles):
         self.candles = list(candles)
         self.recalculate()
+
+    def set_daily_levels(self, daily_candles):
+        """Derive confirmed swing support/resistance from completed daily candles."""
+        bars = sorted(daily_candles, key=lambda x: x["time"])[-90:]
+        supports, resistances = [], []
+        for i in range(2, len(bars) - 2):
+            window = bars[i-2:i+3]
+            bar = bars[i]
+            if bar["h"] >= max(x["h"] for x in window):
+                resistances.append(float(bar["h"]))
+            if bar["l"] <= min(x["l"] for x in window):
+                supports.append(float(bar["l"]))
+        # Include the recent 20-session extremes as major reference levels.
+        recent = bars[-20:]
+        if recent:
+            resistances.append(max(float(x["h"]) for x in recent))
+            supports.append(min(float(x["l"]) for x in recent))
+        self.resistance_levels = sorted(set(round(x, 2) for x in resistances))
+        self.support_levels = sorted(set(round(x, 2) for x in supports))
+        self.recalculate()
+
 
     def add_tick(self, tick):
         dt = tick["time"].astimezone(IST)
@@ -263,7 +304,7 @@ class ORBEngine:
 
     def recalculate(self):
         self.or_high = self.or_low = None
-        self.entry = self.stop = self.initial_risk = None
+        self.entry = self.stop = self.target = self.initial_risk = self.reward_risk = None
         self.direction = None
         self.exit_price = self.exit_time = None
         self.status = "WAITING FOR OPENING RANGE"
@@ -297,15 +338,31 @@ class ORBEngine:
             fifteen = self.trend(self.resample_from(available, 15))
             trend5, trend15 = five, fifteen
             if candle["c"] > self.or_high and five == "UP" and fifteen == "UP":
-                self.entry, self.direction, self.stop = candle["c"], "BUY", self.or_low
-                entry_index = idx
-                self.reason = "1m close above ORB High; 5m and 15m trends UP."
-                break
+                candidate_entry, candidate_stop = candle["c"], self.or_low
+                risk = candidate_entry - candidate_stop
+                targets = [x for x in self.resistance_levels if x > candidate_entry]
+                candidate_target = min(targets) if targets else None
+                rr = ((candidate_target - candidate_entry) / risk) if candidate_target is not None and risk > 0 else 0
+                if rr >= 3.0:
+                    self.entry, self.direction, self.stop = candidate_entry, "BUY", candidate_stop
+                    self.target, self.reward_risk = candidate_target, rr
+                    entry_index = idx
+                    self.reason = f"ORB breakout + aligned trends; nearest historical resistance target gives {rr:.2f}:1 RR."
+                    break
+                self.reason = f"BUY skipped: nearest historical resistance offers only {rr:.2f}:1 RR (minimum 3:1)."
             if candle["c"] < self.or_low and five == "DOWN" and fifteen == "DOWN":
-                self.entry, self.direction, self.stop = candle["c"], "SELL", self.or_high
-                entry_index = idx
-                self.reason = "1m close below ORB Low; 5m and 15m trends DOWN."
-                break
+                candidate_entry, candidate_stop = candle["c"], self.or_high
+                risk = candidate_stop - candidate_entry
+                targets = [x for x in self.support_levels if x < candidate_entry]
+                candidate_target = max(targets) if targets else None
+                rr = ((candidate_entry - candidate_target) / risk) if candidate_target is not None and risk > 0 else 0
+                if rr >= 3.0:
+                    self.entry, self.direction, self.stop = candidate_entry, "SELL", candidate_stop
+                    self.target, self.reward_risk = candidate_target, rr
+                    entry_index = idx
+                    self.reason = f"ORB breakdown + aligned trends; nearest historical support target gives {rr:.2f}:1 RR."
+                    break
+                self.reason = f"SELL skipped: nearest historical support offers only {rr:.2f}:1 RR (minimum 3:1)."
 
         if entry_index is None:
             self.status = "NO ENTRY"
@@ -324,6 +381,10 @@ class ORBEngine:
                     self.exit_price, self.exit_time = self.stop, candle["time"]
                     self.status = "PAPER EXIT — SL"
                     break
+                if self.target is not None and candle["h"] >= self.target:
+                    self.exit_price, self.exit_time = self.target, candle["time"]
+                    self.status = "PAPER EXIT — TARGET"
+                    break
                 achieved_r = (candle["h"] - self.entry) / self.initial_risk
                 locked_r = int(achieved_r)
                 if locked_r >= 1:
@@ -332,6 +393,10 @@ class ORBEngine:
                 if candle["h"] >= self.stop:
                     self.exit_price, self.exit_time = self.stop, candle["time"]
                     self.status = "PAPER EXIT — SL"
+                    break
+                if self.target is not None and candle["l"] <= self.target:
+                    self.exit_price, self.exit_time = self.target, candle["time"]
+                    self.status = "PAPER EXIT — TARGET"
                     break
                 achieved_r = (self.entry - candle["l"]) / self.initial_risk
                 locked_r = int(achieved_r)
